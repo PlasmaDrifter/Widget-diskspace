@@ -13,6 +13,11 @@ PlasmoidItem {
 
     property string currentCmd: ""
     property var lastKnownStats: ({})
+    property var lastPolledMounts: []
+    property double lastExternalPollMs: 0
+    property double lastExpandPollMs: 0
+    readonly property int localPollIntervalMs: 180000
+    readonly property int externalPollIntervalMs: 900000
     readonly property var fontWeights: [400, 500, 600, 700]
 
     function shellQuote(value) {
@@ -54,13 +59,14 @@ PlasmoidItem {
         engine: "executable"
         connectedSources: []
 
-        function update() {
+        function update(forceExternal) {
             if (root.currentCmd) {
                 disconnectSource(root.currentCmd)
             }
 
             const displayedDrives = root.getDisplayedDrives()
             if (displayedDrives.length === 0) {
+                root.lastKnownStats = ({})
                 diskModel.clear()
                 return
             }
@@ -76,16 +82,32 @@ PlasmoidItem {
                 }
             }
 
+            const now = Date.now()
+            const shouldPollExternal = externalMounts.length > 0 && (
+                forceExternal === true ||
+                root.lastExternalPollMs === 0 ||
+                (now - root.lastExternalPollMs) >= root.externalPollIntervalMs
+            )
+
+            let polledMounts = localMounts.slice()
             let script = ""
             if (localMounts.length > 0) {
                 script = "timeout 2 df -BK --output=pcent,avail,target -- " + localMounts.map(root.shellQuote).join(" ") + " 2>/dev/null"
             }
-            if (externalMounts.length > 0) {
+            if (shouldPollExternal) {
+                root.lastExternalPollMs = now
+                polledMounts = polledMounts.concat(externalMounts)
                 const extJobs = externalMounts.map(function(m) {
                     return "timeout 2 df -BK --output=pcent,avail,target -- " + root.shellQuote(m) + " 2>/dev/null &"
                 }).join(" ")
                 script = (script ? script + "; " : "") + extJobs + " wait"
             }
+
+            if (!script) {
+                return
+            }
+
+            root.lastPolledMounts = polledMounts
             root.currentCmd = script
             connectSource(root.currentCmd)
         }
@@ -101,7 +123,7 @@ PlasmoidItem {
     Connections {
         target: plasmoid.configuration
         function onDisplayedDrivesChanged() {
-            dataSource.update()
+            dataSource.update(true)
         }
         function onDriveColorsChanged() {
             root.syncDiskModel()
@@ -187,7 +209,22 @@ PlasmoidItem {
     }
 
     function parseDiskData(output) {
+        const displayedSet = {}
+        const displayedDrives = root.getDisplayedDrives()
+        for (let i = 0; i < displayedDrives.length; ++i) {
+            displayedSet[displayedDrives[i]] = true
+        }
+
         const allDisks = {}
+        for (const existingMount in root.lastKnownStats) {
+            if (displayedSet[existingMount]) {
+                allDisks[existingMount] = root.lastKnownStats[existingMount]
+            }
+        }
+        for (let i = 0; i < root.lastPolledMounts.length; ++i) {
+            delete allDisks[root.lastPolledMounts[i]]
+        }
+
         const lines = (output || "").split('\n')
         const rowRe = /^\s*(\d+)%\s+(\d+)K\s+(.+?)\s*$/
 
@@ -213,15 +250,25 @@ PlasmoidItem {
         root.syncDiskModel()
     }
 
+    onExpandedChanged: {
+        if (root.expanded) {
+            const now = Date.now()
+            if (now - root.lastExpandPollMs >= 15000) {
+                root.lastExpandPollMs = now
+                dataSource.update(true)
+            }
+        }
+    }
+
     Component.onCompleted: {
-        dataSource.update()
+        dataSource.update(true)
     }
 
     Timer {
-        interval: 60000
+        interval: root.localPollIntervalMs
         running: true
         repeat: true
-        onTriggered: dataSource.update()
+        onTriggered: dataSource.update(false)
     }
 
     compactRepresentation: Component {
