@@ -10,13 +10,34 @@ KCM.SimpleKCM {
     id: root
 
     property alias cfg_bgOpacity: opacitySlider.value
+    property double cfg_bgOpacityDefault
     property string cfg_textColor: plasmoid.configuration.textColor
+    property string cfg_textColorDefault
     property alias cfg_showTitle: showTitleCheckbox.checked
+    property bool cfg_showTitleDefault
     property alias cfg_fontWeight: fontWeightCombo.currentIndex
+    property int cfg_fontWeightDefault
+    property string cfg_barColorGood
+    property string cfg_barColorGoodDefault
+    property string cfg_barColorWarning
+    property string cfg_barColorWarningDefault
+    property string cfg_barColorCritical
+    property string cfg_barColorCriticalDefault
     property string cfg_driveColors: plasmoid.configuration.driveColors
+    property string cfg_driveColorsDefault
     property string cfg_driveLabels: plasmoid.configuration.driveLabels
+    property string cfg_driveLabelsDefault
     property string cfg_displayedDrives: plasmoid.configuration.displayedDrives
+    property string cfg_displayedDrivesDefault
     property string cfg_driveOrder: plasmoid.configuration.driveOrder
+    property string cfg_driveOrderDefault
+
+    Timer {
+        id: saveDebounceTimer
+        interval: 250
+        repeat: false
+        onTriggered: root.saveSettings()
+    }
 
     property var addedDrives: ({})
     property var displayedMap: ({})
@@ -135,7 +156,7 @@ KCM.SimpleKCM {
         lines.forEach(function(rawLine) {
             var mount = rawLine.trim();
             if (!mount || mount === 'Mounted on') return;
-            if (mount.startsWith('/') && !mount.startsWith('/sys') && !mount.startsWith('/proc') && !mount.startsWith('/run') && !mount.startsWith('/dev')) {
+            if (mount.startsWith('/') && !mount.startsWith('/sys') && !mount.startsWith('/proc') && (!mount.startsWith('/run') || mount.startsWith('/run/media/')) && !mount.startsWith('/dev')) {
                 if (!root.addedDrives[mount]) {
                     drivesModel.append({
                         mountPoint: mount,
@@ -171,7 +192,7 @@ KCM.SimpleKCM {
     }
 
     Kirigami.FormLayout {
-        anchors.fill: parent
+        width: parent.width
 
         // --- General Appearance ---
         Kirigami.Separator { Kirigami.FormData.label: i18n("General Settings"); Kirigami.FormData.isSection: true }
@@ -282,7 +303,13 @@ KCM.SimpleKCM {
                             placeholderText: root.getDefaultFriendlyName(model.mountPoint)
                             onTextEdited: {
                                 drivesModel.setProperty(index, "customLabel", text);
-                                root.saveSettings();
+                                saveDebounceTimer.restart();
+                            }
+                            onEditingFinished: {
+                                if (saveDebounceTimer.running) {
+                                    saveDebounceTimer.stop();
+                                    root.saveSettings();
+                                }
                             }
                         }
 

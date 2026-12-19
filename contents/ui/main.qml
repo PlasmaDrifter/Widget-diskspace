@@ -92,13 +92,16 @@ PlasmoidItem {
             let polledMounts = localMounts.slice()
             let script = ""
             if (localMounts.length > 0) {
-                script = "timeout 2 df -BK --output=pcent,avail,target -- " + localMounts.map(root.shellQuote).join(" ") + " 2>/dev/null"
+                const localJobs = localMounts.map(function(m) {
+                    return "(out=$(timeout 2 df -BK --output=pcent,avail,target -- " + root.shellQuote(m) + " 2>/dev/null); rc=$?; if [ $rc -eq 124 ]; then echo '__TIMEOUT__ '" + root.shellQuote(m) + "; elif [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; fi)"
+                }).join("; ")
+                script = localJobs
             }
             if (shouldPollExternal) {
                 root.lastExternalPollMs = now
                 polledMounts = polledMounts.concat(externalMounts)
                 const extJobs = externalMounts.map(function(m) {
-                    return "timeout 2 df -BK --output=pcent,avail,target -- " + root.shellQuote(m) + " 2>/dev/null &"
+                    return "(out=$(timeout 5 df -BK --output=pcent,avail,target -- " + root.shellQuote(m) + " 2>/dev/null); rc=$?; if [ $rc -eq 124 ]; then echo '__TIMEOUT__ '" + root.shellQuote(m) + "; elif [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; fi) &"
                 }).join(" ")
                 script = (script ? script + "; " : "") + extJobs + " wait"
             }
@@ -229,13 +232,21 @@ PlasmoidItem {
         const rowRe = /^\s*(\d+)%\s+(\d+)K\s+(.+?)\s*$/
 
         for (let i = 0; i < lines.length; ++i) {
-            const match = rowRe.exec(lines[i])
+            const rawLine = lines[i]
+            if (rawLine.startsWith("__TIMEOUT__ ")) {
+                const timedMount = rawLine.slice("__TIMEOUT__ ".length).trim()
+                if (timedMount && root.lastKnownStats[timedMount]) {
+                    allDisks[timedMount] = root.lastKnownStats[timedMount]
+                }
+                continue
+            }
+            const match = rowRe.exec(rawLine)
             if (!match) continue
 
             const usedPercent = parseInt(match[1], 10) || 0
             const availKb = parseInt(match[2], 10) || 0
             const mount = match[3]
-            if (!mount.startsWith('/') || mount.startsWith('/sys') || mount.startsWith('/proc') || mount.startsWith('/run')) {
+            if (!mount.startsWith('/') || mount.startsWith('/sys') || mount.startsWith('/proc') || (mount.startsWith('/run') && !mount.startsWith('/run/media/'))) {
                 continue
             }
 
@@ -353,7 +364,10 @@ PlasmoidItem {
 
             MouseArea {
                 anchors.fill: parent
-                onClicked: root.expanded = !root.expanded
+                onClicked: {
+                    dataSource.update(true)
+                    root.expanded = !root.expanded
+                }
             }
         }
     }
@@ -363,6 +377,10 @@ PlasmoidItem {
             Layout.minimumWidth: Kirigami.Units.gridUnit * 4
             Layout.minimumHeight: Kirigami.Units.gridUnit * 3
             clip: true
+
+            TapHandler {
+                onTapped: dataSource.update(true)
+            }
 
             Rectangle {
                 anchors.fill: parent
